@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/emuee/Zeta_summary
 // @updateURL    https://raw.githubusercontent.com/emuee/Zeta_summary/main/zeta-summary.user.js
 // @downloadURL  https://raw.githubusercontent.com/emuee/Zeta_summary/main/zeta-summary.user.js
-// @version      4.4
+// @version      4.5
 // @description  zetaの会話を自分のAI APIキーで要約する非公式ツール（手動ボタン＋自動要約）
 // @match        https://zeta-ai.io/*
 // @match        https://*.zeta-ai.io/*
@@ -294,6 +294,8 @@
     const ov = GM_getValue('priceOverrides', {});
     if (ov[model]) return ov[model];
     if (PRICES[model]) return PRICES[model];
+    const fp = GM_getValue('fetchedPrices', {});
+    if (fp[model]) return fp[model];
     if (/:free$|^openrouter\/free$/.test(model)) return [0, 0];
     return null; // 不明
   }
@@ -609,14 +611,31 @@
         <button id="zs-close" class="zs-icon" title="閉じる">✕</button>
       </div>
       <div id="zs-settings" hidden>
+        <div class="zs-box">
+          <label>保存した接続（APIキーごと保存して切り替え）<select id="zs-conn2"></select></label>
+          <label>接続の名前 <input id="zs-conn-name" type="text" placeholder="例：Groq 120b / DeepSeek"></label>
+          <div class="zs-row">
+            <button id="zs-conn-save" type="button" class="zs-sbtn">この内容で接続を保存</button>
+            <button id="zs-conn-del" type="button" class="zs-sbtn">この接続を削除</button>
+          </div>
+        </div>
         <label>使うAI
           <select id="zs-provider">
             <option value="openai">OpenAI互換（Groq・DeepSeek・OpenRouter）</option>
             <option value="ollama">Ollama（PCのローカル）</option>
             <option value="gemini">Gemini API</option>
           </select></label>
+        <label class="zs-p-openai">サービス
+          <select id="zs-service">
+            <option value="">（下のURLを直接入力）</option>
+            <option value="https://api.groq.com/openai/v1">Groq</option>
+            <option value="https://api.deepseek.com/v1">DeepSeek</option>
+            <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+          </select></label>
         <label class="zs-p-openai">APIのURL <input id="zs-base" type="url" placeholder="https://api.groq.com/openai/v1"></label>
         <label class="zs-p-openai zs-p-gemini">APIキー <input id="zs-key" type="password" autocomplete="off" placeholder="キーを貼り付け"></label>
+        <label>モデル（一覧から選ぶか、下に直接入力）
+          <div class="zs-row"><select id="zs-model-pick"></select><button id="zs-model-fetch" type="button" class="zs-sbtn zs-small">一覧を取得</button></div></label>
         <label>モデル名 <input id="zs-model" type="text" autocapitalize="off" spellcheck="false"></label>
         <div class="zs-row">
           <label>自動要約（件ごと・0でオフ） <input id="zs-auto" type="number" inputmode="numeric" min="0"></label>
@@ -636,6 +655,7 @@
           <button id="zs-diag">発言の構造を調べる（不具合報告用）</button>
         </div>
       </div>
+      <div id="zs-connrow"><span>接続</span><select id="zs-conn"></select></div>
       <div id="zs-status">　</div>
       <textarea id="zs-text" placeholder="まだ要約がありません（ここは直接編集できます）"></textarea>
       <div id="zs-count"></div>
@@ -655,6 +675,12 @@
     #zs-top{display:flex;align-items:center;gap:6px;margin-bottom:6px}
     #zs-usage{flex:1;color:#9fd49f;font-size:12px;text-align:right}
     #zs-ver{color:#777;font-size:11px}
+    #zs-connrow{display:flex;align-items:center;gap:6px;margin-bottom:6px;color:#bbb;font-size:12px}
+    #zs-connrow select{flex:1;min-width:0}
+    .zs-box{border:1px solid #3a3a48;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;background:#191920}
+    .zs-sbtn{flex:1;padding:8px;border-radius:8px;border:1px solid #555;background:#2c2c36;color:#eee;font-size:12px;cursor:pointer}
+    .zs-small{flex:0 0 auto;white-space:nowrap}
+    #zs-model-pick{flex:1;min-width:0}
     .zs-icon{background:#2c2c36;color:#eee;border:1px solid #555;border-radius:6px;min-width:32px;height:32px;font-size:15px;cursor:pointer}
     #zs-root input,#zs-root select{background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:6px;font-size:14px}
     #zs-max{width:76px}
@@ -741,10 +767,120 @@
   };
   updateUsageView();
   try { $('zs-ver').textContent = 'v' + GM_info.script.version; } catch (_) {}
+  setTimeout(() => { try { refreshConnSelects(); } catch (_) {} }, 0);
   // スクリプト内でエラーが起きたら、パネルに表示する（不具合報告用）
   const showErr = (msg) => { try { setStatus('⚠ プログラムのエラー: ' + String(msg).slice(0, 150)); } catch (_) {} };
   addEventListener('error', (e) => { if (e.filename && !/zeta|user\.js|tampermonkey|userscript/i.test(e.filename)) return; showErr(e.message); });
   addEventListener('unhandledrejection', (e) => showErr(e.reason && e.reason.message || e.reason));
+
+  // --- 保存した接続（サービス・APIキー・モデルの組）---
+  // APIキーはこのブラウザのTampermonkeyの中にだけ保存される。スクリプトやGitHubには入らない
+  const CONN_FIELDS = ['provider', 'openaiBase', 'openaiKey', 'openaiModel', 'geminiKey', 'geminiModel', 'ollamaModel'];
+  const serviceName = (base) => (/groq/.test(base) ? 'Groq' : /deepseek/.test(base) ? 'DeepSeek' : /openrouter/.test(base) ? 'OpenRouter' : 'API');
+  const connLabel = (c) => c.name;
+  function loadConns() {
+    let list = GM_getValue('connections', null);
+    if (!list) { // 初回：今の設定を1つめの接続として登録
+      const cur = {}; CONN_FIELDS.forEach((f) => { cur[f] = cfg(f); });
+      cur.name = cur.provider === 'openai' ? serviceName(cur.openaiBase) : cur.provider === 'ollama' ? 'Ollama' : 'Gemini';
+      list = [cur]; GM_setValue('connections', list); GM_setValue('activeConn', cur.name);
+    }
+    return list;
+  }
+  function applyConn(name) {
+    const c = loadConns().find((x) => x.name === name);
+    if (!c) return;
+    CONN_FIELDS.forEach((f) => { if (c[f] !== undefined) GM_setValue(f, c[f]); });
+    GM_setValue('activeConn', name);
+    refreshConnSelects(); updateUsageView();
+    setStatus(`「${name}」に切り替えました（${cfg(modelKey(cfg('provider')))}）`);
+  }
+  function refreshConnSelects() {
+    const list = loadConns(), act = GM_getValue('activeConn', '');
+    ['zs-conn', 'zs-conn2'].forEach((id) => {
+      const sel = $(id); sel.innerHTML = '';
+      list.forEach((c) => { const o = document.createElement('option'); o.value = c.name; o.textContent = connLabel(c); sel.appendChild(o); });
+      sel.value = act;
+    });
+  }
+  $('zs-conn').onchange = () => applyConn($('zs-conn').value);
+  $('zs-conn2').onchange = () => { applyConn($('zs-conn2').value); fillSettings(); };
+  // 入力欄の内容で接続を保存（同じ名前なら上書き）
+  $('zs-conn-save').onclick = () => {
+    const name = $('zs-conn-name').value.trim();
+    if (!name) { setStatus('接続の名前を入れてください'); return; }
+    saveForm(false); // まず入力内容を設定に反映（今選んでいる別の接続は書き換えない）
+    const c = { name }; CONN_FIELDS.forEach((f) => { c[f] = cfg(f); });
+    const list = loadConns().filter((x) => x.name !== name); list.push(c);
+    GM_setValue('connections', list); GM_setValue('activeConn', name);
+    refreshConnSelects();
+    $('zs-settings').hidden = false; fillSettings();
+    setStatus(`接続「${name}」を保存しました`);
+  };
+  twoTap($('zs-conn-del'), 'もう一度押すと削除', () => {
+    const name = $('zs-conn2').value;
+    const list = loadConns().filter((x) => x.name !== name);
+    if (!list.length) { setStatus('最後の1つは削除できません'); return; }
+    GM_setValue('connections', list);
+    applyConn(list[0].name); fillSettings();
+    setStatus(`接続「${name}」を削除しました`);
+  });
+
+  // --- モデルの一覧 ---
+  const MODEL_PRESETS = {
+    groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+    deepseek: ['deepseek-v4-flash', 'deepseek-v4-pro'],
+    openrouter: ['deepseek/deepseek-v4.1-flash-1017'],
+    gemini: ['gemma-4-26b-a4b-it', 'gemma-4-31b-it'],
+    ollama: ['huihui_ai/gemma3-abliterated:12b', 'huihui_ai/gemma3-abliterated:4b'],
+  };
+  const hostKey = () => {
+    const pv = $('zs-provider').value;
+    if (pv !== 'openai') return pv;
+    const b = $('zs-base').value;
+    return /groq/.test(b) ? 'groq' : /deepseek/.test(b) ? 'deepseek' : /openrouter/.test(b) ? 'openrouter' : 'other';
+  };
+  function fillModelPick() {
+    const k = hostKey();
+    const fetched = GM_getValue('fetchedModels', {})[k === 'other' ? $('zs-base').value : k] || [];
+    const all = [...new Set([...(MODEL_PRESETS[k] || []), ...fetched])];
+    const sel = $('zs-model-pick'); sel.innerHTML = '<option value="">（選択してください）</option>';
+    all.forEach((m) => { const o = document.createElement('option'); o.value = m; o.textContent = m; sel.appendChild(o); });
+    sel.value = all.includes($('zs-model').value) ? $('zs-model').value : '';
+  }
+  $('zs-model-pick').onchange = () => { if ($('zs-model-pick').value) { $('zs-model').value = $('zs-model-pick').value; $('zs-model').oninput(); } };
+  $('zs-service').onchange = () => { if ($('zs-service').value) { $('zs-base').value = $('zs-service').value; fillModelPick(); } };
+  $('zs-base').addEventListener('change', fillModelPick);
+  // サービスのAPIからモデルの一覧を取ってくる（OpenRouterは料金も一緒に）
+  $('zs-model-fetch').onclick = async () => {
+    const k = hostKey(), pv = $('zs-provider').value;
+    try {
+      setStatus('モデルの一覧を取得中…');
+      let ids = [];
+      if (pv === 'ollama') {
+        const r = JSON.parse(await requestOnce({ method: 'GET', url: 'http://localhost:11434/api/tags' }));
+        ids = (r.models || []).map((m) => m.name);
+      } else if (pv === 'gemini') {
+        const key = $('zs-key').value.trim();
+        const r = JSON.parse(await requestOnce({ method: 'GET', url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', headers: { 'x-goog-api-key': key } }));
+        ids = (r.models || []).map((m) => m.name.replace(/^models\//, ''));
+      } else {
+        const headers = {}; const key = $('zs-key').value.trim(); if (key) headers.Authorization = 'Bearer ' + key;
+        const r = JSON.parse(await requestOnce({ method: 'GET', url: $('zs-base').value.trim().replace(/\/$/, '') + '/models', headers }));
+        const data = r.data || [];
+        ids = data.map((m) => m.id).filter(Boolean);
+        if (k === 'openrouter') { // OpenRouterは1トークンあたりのドルで返すので100万倍
+          const fp = GM_getValue('fetchedPrices', {});
+          data.forEach((m) => { if (m.pricing && m.pricing.prompt != null) fp[m.id] = [+(m.pricing.prompt * 1e6).toFixed(4), +(m.pricing.completion * 1e6).toFixed(4)]; });
+          GM_setValue('fetchedPrices', fp);
+        }
+      }
+      ids.sort();
+      const fm = GM_getValue('fetchedModels', {}); fm[k === 'other' ? $('zs-base').value : k] = ids; GM_setValue('fetchedModels', fm);
+      fillModelPick();
+      setStatus(`モデルを${ids.length}個取得しました。上の一覧から選べます`);
+    } catch (e) { setStatus('一覧を取得できませんでした：' + e.message); }
+  };
 
   // --- 設定画面 ---
   const modelKey = (pv) => ({ gemini: 'geminiModel', ollama: 'ollamaModel', openai: 'openaiModel' }[pv]);
@@ -761,17 +897,22 @@
     box.querySelectorAll('.zs-p-openai,.zs-p-gemini').forEach((el) => {
       el.hidden = !el.classList.contains('zs-p-' + pv);
     });
+    const svc = [...$('zs-service').options].find((o) => o.value && o.value === $('zs-base').value);
+    $('zs-service').value = svc ? svc.value : '';
+    $('zs-conn-name').value = GM_getValue('activeConn', '');
+    refreshConnSelects(); fillModelPick();
   }
   $('zs-provider').onchange = () => fillSettings($('zs-provider').value);
   $('zs-rules-default').onclick = () => { $('zs-rules').value = DEFAULT_RULES; setStatus('指示文を最初の状態に戻しました（「保存」で確定）'); };
   $('zs-model').oninput = () => { // モデル名を変えたら単価も切り替える
     const m = $('zs-model').value.trim();
-    const pr = GM_getValue('priceOverrides', {})[m] || PRICES[m] || ['', ''];
+    const pr = GM_getValue('priceOverrides', {})[m] || PRICES[m] || GM_getValue('fetchedPrices', {})[m] || ['', ''];
     $('zs-pin').value = pr[0]; $('zs-pout').value = pr[1];
   };
   $('zs-gear').onclick = () => { const st = $('zs-settings'); st.hidden = !st.hidden; if (!st.hidden) fillSettings(); };
   $('zs-close').onclick = () => { $('zs-panel').hidden = true; $('zs-toggle').style.visibility = ''; };
-  $('zs-save').onclick = () => {
+  $('zs-save').onclick = () => saveForm(true);
+  function saveForm(updateActive) {
     const pv = $('zs-provider').value;
     GM_setValue('provider', pv);
     if (pv === 'openai') {
@@ -789,10 +930,14 @@
     if (!isNaN(pin) && !isNaN(pout) && model) {
       const ov = GM_getValue('priceOverrides', {}); ov[model] = [pin, pout]; GM_setValue('priceOverrides', ov);
     }
+    // 選んでいる接続の中身も今の内容に更新
+    const act = GM_getValue('activeConn', '');
+    const list = loadConns(); const c = list.find((x) => x.name === act);
+    if (c && updateActive) { CONN_FIELDS.forEach((f) => { c[f] = cfg(f); }); GM_setValue('connections', list); }
     updateUsageView();
     $('zs-settings').hidden = true;
     setStatus('設定を保存しました');
-  };
+  }
   twoTap($('zs-resetcost'), 'もう一度押すと0に戻します', () => {
     GM_setValue('usage', { usd: 0, inTok: 0, outTok: 0, calls: 0, summaries: 0, unknownCalls: 0, since: new Date().toISOString().slice(0, 10) });
     updateUsageView(); setStatus('料金カウンターを0にしました');
