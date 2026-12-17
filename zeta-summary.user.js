@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/emuee/Zeta_summary
 // @updateURL    https://raw.githubusercontent.com/emuee/Zeta_summary/main/zeta-summary.user.js
 // @downloadURL  https://raw.githubusercontent.com/emuee/Zeta_summary/main/zeta-summary.user.js
-// @version      4.3
+// @version      4.4
 // @description  zetaの会話を自分のAI APIキーで要約する非公式ツール（手動ボタン＋自動要約）
 // @match        https://zeta-ai.io/*
 // @match        https://*.zeta-ai.io/*
@@ -252,7 +252,7 @@
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
         ...opts,
-        timeout: 180000,
+        timeout: 240000,
         onload: (r) => {
           if (r.status >= 200 && r.status < 300) return resolve(r.responseText);
           const e = new Error(`HTTP ${r.status}: ${(r.responseText || '').slice(0, 300)}`);
@@ -264,7 +264,7 @@
           const e = new Error('通信エラー：AIのサーバーにつながりませんでした' + where);
           e.retry = true; reject(e);
         },
-        ontimeout: () => { const e = new Error('タイムアウト：AIの応答が遅すぎました'); e.retry = true; reject(e); },
+        ontimeout: () => { const e = new Error('タイムアウト：AIの応答が4分以上かかりました'); e.retry = false; reject(e); }, // 遅いときにやり直すとさらに待たされるので、やり直さない
       });
     });
   }
@@ -349,7 +349,12 @@
         data: JSON.stringify(Object.assign(
           { model: cfg('openaiModel'), messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: promptText }] },
           // OpenRouter経由のときは「考える」段階(reasoning)を省いて速くする。要約には不要
-          /openrouter\.ai/.test(cfg('openaiBase')) && cfg('fastMode') ? { reasoning: { enabled: false } } : {},
+          // 要約に「考える」段階は不要なので、対応しているサービスでは省いて速くする
+          !cfg('fastMode') ? {}
+            : /openrouter\.ai/.test(cfg('openaiBase')) ? { reasoning: { enabled: false } }
+            : /api\.deepseek\.com/.test(cfg('openaiBase')) ? { thinking: { type: 'disabled' } }
+            : /groq\.com/.test(cfg('openaiBase')) && /gpt-oss/.test(cfg('openaiModel')) ? { reasoning_effort: 'low' }
+            : {},
         )),
       }));
       const c = res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content || '';
