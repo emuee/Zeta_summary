@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/emuee/Zeta_summary
 // @updateURL    https://raw.githubusercontent.com/emuee/Zeta_summary/main/zeta-summary.user.js
 // @downloadURL  https://raw.githubusercontent.com/emuee/Zeta_summary/main/zeta-summary.user.js
-// @version      4.5
+// @version      4.6
 // @description  zetaの会話を自分のAI APIキーで要約する非公式ツール（手動ボタン＋自動要約）
 // @match        https://zeta-ai.io/*
 // @match        https://*.zeta-ai.io/*
@@ -556,38 +556,54 @@
     loading = true;
     $('zs-all').textContent = '読み込みを止める';
     const start = getMessages().length;
-    let same = 0, last = -1, wait = 800, reachedTop = false, stopped = false;
+    const t0 = Date.now();
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // 決まった時間待つのではなく、画面が書き換わったら（＋少し落ち着くまで）すぐ次へ進む
+    const waitChange = (sc, maxMs) => new Promise((res) => {
+      let quiet = null;
+      const done = () => { mo.disconnect(); clearTimeout(quiet); clearTimeout(cap); res(); };
+      const mo = new MutationObserver(() => { clearTimeout(quiet); quiet = setTimeout(done, 200); });
+      try { mo.observe(sc === sc.ownerDocument.scrollingElement ? sc.ownerDocument.body : sc, { childList: true, subtree: true, characterData: true }); } catch (_) {}
+      const cap = setTimeout(done, maxMs);
+    });
+    const posOf = (sc) => Math.round(Math.abs(sc.scrollTop));
+    let topStall = 0, stuck = 0, reachedTop = false;
     try {
-      for (let i = 0; i < 5000 && loading; i++) {
+      for (let i = 0; i < 20000 && loading; i++) {
         const sc = findScroller(); // 途中で要素が作り直されても追従
-        const before = sc.scrollTop;
-        sc.scrollBy(0, -sc.clientHeight * 0.7);
-        if (sc.scrollTop === before && !atTop(sc)) sc.scrollTop = before - sc.clientHeight * 0.7; // scrollByが効かない場合
-        sc.dispatchEvent(new WheelEvent('wheel', { deltaY: -sc.clientHeight * 0.7, bubbles: true }));
-        await sleep(wait);
-        const n = getMessages('up').length;
-        if (n !== last) { same = 0; wait = 800; } else { same++; wait = Math.min(3000, wait + 400); } // 増えないときは待ち時間を延ばす（zetaの読み込みが遅いとき用）
-        if (same > 0 && atTop(sc)) {
-          // 一番上で止まったら、少し下げてから上げ直して「続きを読み込む」をもう一度起こす
-          sc.scrollBy(0, sc.clientHeight * 0.5);
-          await sleep(500);
-          sc.scrollBy(0, -sc.clientHeight * 0.6);
-          sc.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }));
+        const before = posOf(sc), beforeH = sc.scrollHeight;
+        sc.scrollBy(0, -sc.clientHeight * 0.85);
+        if (posOf(sc) === before && !atTop(sc)) sc.scrollTop = sc.scrollTop - sc.clientHeight * 0.85; // scrollByが効かない場合
+        sc.dispatchEvent(new WheelEvent('wheel', { deltaY: -sc.clientHeight * 0.85, bubbles: true }));
+        const top = atTop(sc);
+        await waitChange(sc, top ? 4000 : 500); // 一番上では古い発言が読み込まれるのを長めに待つ
+        const n0 = getMessages().length; const n = getMessages('up').length;
+        const moved = posOf(sc) !== before || sc.scrollHeight !== beforeH || n !== n0;
+        if (atTop(sc)) {
+          if (sc.scrollHeight === beforeH && !moved) {
+            topStall++;
+            // 一番上で何も起きないときは、少し下げてから上げ直して読み込みをもう一度起こす
+            sc.scrollBy(0, sc.clientHeight * 0.4); await sleep(300);
+            sc.scrollBy(0, -sc.clientHeight * 0.6);
+            sc.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }));
+            if (topStall >= 4) { reachedTop = true; break; } // 一番上で何度やっても増えない＝本当に一番上
+          } else topStall = 0;
+          stuck = 0;
+        } else {
+          topStall = 0;
+          stuck = moved ? 0 : stuck + 1;
+          if (stuck >= 8) break; // スクロールしても全く動かない
         }
-        last = n;
-        if (same >= 10 && atTop(sc)) { reachedTop = true; break; } // 一番上で20秒以上増えなければ完了
-        if (same >= 25) break; // 一番上でもないのに長く増えない＝zeta側で止まっている
-        setStatus(`読み込み中… ${n}件（+${n - start}）${same >= 3 ? ' ・zetaの読み込み待ち…' : ''}`);
+        const sec = Math.round((Date.now() - t0) / 1000);
+        setStatus(`読み込み中… ${n}件（+${n - start}・${sec}秒）${topStall ? ' ・古い発言を待っています…' : ''}`);
       }
-      stopped = !reachedTop;
     } finally {
       loading = false;
       $('zs-all').textContent = '上まで読み込む';
       const n = getMessages().length;
       if (reachedTop) {
         toBottom(findScroller());
-        await sleep(800);
+        await sleep(600);
         setStatus(`一番上まで読み込みました：${getMessages().length}件（今回 +${n - start}）`);
       } else {
         // 途中で止まったときは位置をそのままにして、次に押したら続きから読めるようにする
