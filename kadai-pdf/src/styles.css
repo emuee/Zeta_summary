@@ -33,7 +33,7 @@ h2 { font-size: 1.05rem; line-height: 1.4; }
 
 .site-header {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px;
-  padding: 12px max(16px, calc((100vw - 1080px) / 2)); background: var(--paper); border-bottom: 1px solid var(--line);
+  padding: calc(12px + env(safe-area-inset-top)) max(16px, calc((100vw - 1080px) / 2)) 12px; background: var(--paper); border-bottom: 1px solid var(--line);
 }
 .site-header h1 { font-size: 1.1rem; }
 .tabs { display: flex; gap: 4px; padding: 4px; border-radius: var(--radius); background: var(--ground); }

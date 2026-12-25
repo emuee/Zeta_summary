@@ -3,3 +3,4 @@ dist
 public/pdfjs
 test-results
 playwright-report
+dist-artifact

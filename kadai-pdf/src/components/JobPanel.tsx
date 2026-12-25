@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CompressOutcome } from '../lib/compress'
 import { formatBytes, formatDuration, toPdfFileName } from '../lib/format'
+import { isHosted, saveViaHost } from '../lib/hostSave'
 import { approxDpi } from '../lib/ladder'
 import type { ProgressState } from '../lib/progress'
 import type { JobState } from '../useJob'
@@ -37,10 +38,14 @@ export function JobPanel(props: Props) {
 
   const url = useObjectUrl(done ? state.outcome.blob : null)
   const missed = done && !state.outcome.met
-  const download = url && (
-    <a className={missed ? 'button' : 'button primary'} href={url} download={finalName}>
-      {missed ? '目標を超えたままダウンロード' : 'ダウンロード'}
-    </a>
+  const [saveMessage, setSaveMessage] = useState('')
+  const saveLabel = missed ? '目標を超えたままダウンロード' : 'ダウンロード'
+  const saveClass = missed ? 'button' : 'button primary'
+  const download = done && isHosted ? (
+    <button type="button" className={saveClass}
+      onClick={() => saveViaHost(state.outcome.blob, finalName).then(setSaveMessage)}>{saveLabel}</button>
+  ) : url && (
+    <a className={saveClass} href={url} download={finalName}>{saveLabel}</a>
   )
 
   return (
@@ -76,6 +81,7 @@ export function JobPanel(props: Props) {
             {download}
             <ShareButton blob={state.outcome.blob} name={finalName} />
           </div>
+          {saveMessage && <p className="notice" role="status">{saveMessage}</p>}
           <p className="hint">{describe(state.outcome, unit)}</p>
           <PdfPreview blob={state.outcome.blob} original={props.original} />
           <button type="button" className="text-button" onClick={onReset}>設定に戻ってやり直す</button>

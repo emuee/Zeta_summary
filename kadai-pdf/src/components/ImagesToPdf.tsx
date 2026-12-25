@@ -28,6 +28,7 @@ export function ImagesToPdf({ active }: { active: boolean }) {
   const [loading, setLoading] = useState<{ done: number; total: number } | null>(null)
   const [failures, setFailures] = useState<{ name: string; reason: string }[]>([])
   const [preview, setPreview] = useState<Photo | null>(null)
+  const [confirming, setConfirming] = useState(false)
   const sortRef = useRef(sort)
   sortRef.current = sort
   const { state, start, reset } = useJob()
@@ -82,7 +83,12 @@ export function ImagesToPdf({ active }: { active: boolean }) {
     updatePhotos((list) => list.filter((p) => p.id !== id))
   }
   const clear = () => {
-    if (!window.confirm(`${photos.length}枚の画像をすべて一覧から外しますか？（元のファイルは消えません）`)) return
+    if (!confirming) {
+      setConfirming(true)
+      setTimeout(() => setConfirming(false), 4000)
+      return
+    }
+    setConfirming(false)
     photos.forEach((p) => URL.revokeObjectURL(p.thumbUrl))
     updatePhotos([])
     setFailures([])
@@ -137,7 +143,7 @@ export function ImagesToPdf({ active }: { active: boolean }) {
         <section className="card" aria-label="画像の一覧と並べ替え">
           <div className="card-head">
             <h2>画像 {photos.length}枚</h2>
-            <button type="button" className="text-button" disabled={running || !!loading} onClick={clear}>すべて外す</button>
+            <button type="button" className="text-button" disabled={running || !!loading} onClick={clear}>{confirming ? 'もう一度押すとすべて外します' : 'すべて外す'}</button>
           </div>
           <Dropzone accept={accept} multiple compact active={active} disabled={running || !!loading} label="画像を追加" onFiles={addFiles}>
             <label className="sort">

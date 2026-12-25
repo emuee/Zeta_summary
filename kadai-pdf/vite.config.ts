@@ -18,7 +18,8 @@ const CSP = [
 
 const csp: Plugin = {
   name: 'inject-csp',
-  apply: 'build',
+  // Claude のアーティファクト版は、配信元が独自のCSPを付けるので入れない
+  apply: (_, { command, mode }) => command === 'build' && mode !== 'artifact',
   transformIndexHtml: () => [
     { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: CSP }, injectTo: 'head-prepend' },
   ],
